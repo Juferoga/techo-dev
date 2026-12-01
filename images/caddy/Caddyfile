@@ -1,0 +1,83 @@
+{
+	http_port 8080
+	https_port 8443
+	auto_https disable_redirects
+	local_certs
+	skip_install_trust
+	admin 127.0.0.1:2019
+	metrics
+}
+
+(strip_identity) {
+	request_header -Remote*
+	request_header -X-Api-Key
+	request_header Connection "(?i)remote-[a-z]+" ""
+}
+
+(forward_identity) {
+	forward_auth authelia:9091 {
+		uri /api/authz/forward-auth
+		copy_headers Remote-User Remote-Email Remote-Name Remote-Groups
+	}
+}
+
+(unavailable) {
+	handle_errors 502 503 504 {
+		header Content-Type "text/plain; charset=utf-8"
+		respond "El servicio todavía no está disponible en este entorno." {err.status_code}
+	}
+}
+
+(application) {
+	route {
+		import strip_identity
+		@internal path_regexp (?i)^/api/+(bot|health|metrics)($|[/;])
+		respond @internal "No encontrado" 404
+		import forward_identity
+		handle_path /api/* {
+			reverse_proxy {args[1]}
+		}
+		handle {
+			reverse_proxy {args[0]}
+		}
+	}
+	import unavailable
+	log
+}
+
+https://portal.techo.localhost:8443 {
+	import application web:4101 portal-api:8101
+}
+
+https://admin.techo.localhost:8443 {
+	import application admin:4102 admin-api:8102
+}
+
+https://auth.techo.localhost:8443 {
+	reverse_proxy authelia:9091
+	import unavailable
+	log
+}
+
+https://grafana.techo.localhost:8443 {
+	route {
+		import strip_identity
+		reverse_proxy grafana:3000
+	}
+	import unavailable
+	log
+}
+
+https://files.techo.localhost:8443 {
+	reverse_proxy s3:9000
+	import unavailable
+}
+
+http://portal.techo.localhost:8080, http://admin.techo.localhost:8080, http://auth.techo.localhost:8080, http://grafana.techo.localhost:8080, http://files.techo.localhost:8080 {
+	redir https://{host}:8443{uri} 308
+}
+
+http://:9180 {
+	metrics /metrics
+	respond /health 200
+}

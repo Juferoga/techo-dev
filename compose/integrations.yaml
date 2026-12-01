@@ -1,0 +1,168 @@
+x-logging: &logging
+  driver: syslog
+  options:
+    syslog-address: udp://127.0.0.1:1514
+    syslog-format: rfc5424
+    tag: "{{.Name}}"
+    mode: non-blocking
+    max-buffer-size: 4m
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 18
+  start_period: 30s
+  start_interval: 2s
+
+x-database: &database
+  TZ: America/Bogota
+  APP_ENV: local
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: techo
+
+services:
+  bot:
+    image: techo/bot:dev
+    build:
+      context: ../../../integrations/techo-bot
+    profiles: [integrations]
+    environment:
+      <<: *database
+      PORT: "8301"
+      DB_SCHEMA: bot
+      DB_USER: bot_app
+      DB_PASSWORD: ${BOT_DB_PASSWORD}
+      PORTAL_API_URL: http://portal-api:8101
+      API_KEY_BOT: ${API_KEY_BOT}
+      TELEGRAM_TOKEN: ${TELEGRAM_TOKEN}
+    ports:
+      - 127.0.0.1:8301:8301
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8301/health', timeout=4)
+    mem_limit: 192m
+    restart: unless-stopped
+    logging: *logging
+
+  notifications:
+    image: techo/notifications:dev
+    build:
+      context: ../../../integrations/techo-notifications
+    profiles: [integrations]
+    environment:
+      <<: *database
+      PORT: "8302"
+      DB_SCHEMA: notifications
+      DB_USER: notifications_app
+      DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD}
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      SQS_ENDPOINT: http://queue:9324
+      QUEUE_NOTIFICATIONS_URL: http://queue:9324/000000000000/techo-notification-events
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      MAIL_FROM: avisos@techo.test
+      BOT_URL: http://bot:8301
+      API_KEY_BOT: ${API_KEY_BOT}
+      LDAP_GRAPHQL_URL: http://lldap:17170
+      LDAP_ADMIN_USER: admin
+      LDAP_ADMIN_PASSWORD: ${LLDAP_ADMIN_PASSWORD}
+    ports:
+      - 127.0.0.1:8302:8302
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
+      queue:
+        condition: service_healthy
+      lldap:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+      bot:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:8302/health]
+    mem_limit: 192m
+    restart: unless-stopped
+    logging: *logging
+
+  receipts:
+    image: techo/receipts:dev
+    build:
+      context: ../../../functions/techo-receipts
+    profiles: [integrations]
+    environment:
+      TZ: America/Bogota
+      PORT: "8402"
+      APP_ENV: local
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      EVENT_PUBLISHER: sqs-routes
+      SQS_ENDPOINT: http://queue:9324
+      QUEUE_RECEIPT_REQUESTS_URL: http://queue:9324/000000000000/techo-receipt-requests
+      QUEUE_RECEIPT_RESULTS_URL: http://queue:9324/000000000000/techo-receipt-results
+      S3_ENDPOINT: http://s3:9000
+      S3_BUCKET: techo-files
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    ports:
+      - 127.0.0.1:8402:8402
+    depends_on:
+      queue:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:8402/health]
+    mem_limit: 192m
+    restart: unless-stopped
+    logging: *logging
+
+  reminders:
+    image: techo/reminders:dev
+    build:
+      context: ../../../functions/techo-reminders
+    profiles: [integrations]
+    environment:
+      TZ: America/Bogota
+      PORT: "8401"
+      APP_ENV: local
+      PAYMENTS_URL: http://payments:8202
+      REMINDER_DAYS: "5"
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
+      EVENT_PUBLISHER: sqs-routes
+      SQS_ENDPOINT: http://queue:9324
+      QUEUE_NOTIFICATIONS_URL: http://queue:9324/000000000000/techo-notification-events
+    ports:
+      - 127.0.0.1:8401:8401
+    depends_on:
+      queue:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8401/health', timeout=4)
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *logging

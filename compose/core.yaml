@@ -1,0 +1,219 @@
+x-logging: &logging
+  driver: syslog
+  options:
+    syslog-address: udp://127.0.0.1:1514
+    syslog-format: rfc5424
+    tag: "{{.Name}}"
+    mode: non-blocking
+    max-buffer-size: 4m
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 12
+  start_period: 20s
+  start_interval: 2s
+
+services:
+  postgres:
+    image: techo/postgres:17.12
+    build:
+      context: ../images/postgres
+    environment:
+      TZ: America/Bogota
+      POSTGRES_DB: techo
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: --auth-local=trust --auth-host=scram-sha-256
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD}
+      CONTRACTS_DB_PASSWORD: ${CONTRACTS_DB_PASSWORD}
+      PAYMENTS_DB_PASSWORD: ${PAYMENTS_DB_PASSWORD}
+      MAINTENANCE_DB_PASSWORD: ${MAINTENANCE_DB_PASSWORD}
+      BOT_DB_PASSWORD: ${BOT_DB_PASSWORD}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD}
+    ports:
+      - 127.0.0.1:5432:5432
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, test -f "$$PGDATA/techo-initialized" && pg_isready --host=127.0.0.1 --username=postgres --dbname=techo]
+    mem_limit: 384m
+    restart: unless-stopped
+    logging: *logging
+
+  lldap:
+    image: techo/lldap:0.6.3
+    build:
+      context: ../images/lldap
+    environment:
+      TZ: America/Bogota
+      LLDAP_LDAP_BASE_DN: dc=techo,dc=local
+      LLDAP_LDAP_USER_PASS: ${LLDAP_ADMIN_PASSWORD}
+      LLDAP_FORCE_LDAP_USER_PASS_RESET: always
+      LLDAP_HTTP_URL: http://lldap:17170
+      LLDAP_JWT_SECRET_FILE: /run/secrets/lldap_jwt_secret
+      LLDAP_KEY_SEED_FILE: /run/secrets/lldap_key_seed
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD}
+    secrets:
+      - lldap_jwt_secret
+      - lldap_key_seed
+    ports:
+      - 127.0.0.1:17170:17170
+      - 127.0.0.1:3890:3890
+    volumes:
+      - lldap-data:/data
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, test -f /tmp/techo-bootstrap.ready && /app/lldap healthcheck --config-file /data/lldap_config.toml]
+    mem_limit: 192m
+    restart: unless-stopped
+    logging: *logging
+
+  authelia:
+    image: techo/authelia:4.39.28
+    build:
+      context: ../images/authelia
+    environment:
+      TZ: America/Bogota
+      AUTHELIA_SESSION_SECRET_FILE: /run/secrets/authelia_session_secret
+      AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /run/secrets/authelia_storage_key
+      AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET_FILE: /run/secrets/authelia_oidc_hmac_secret
+      AUTHELIA_AUTHENTICATION_BACKEND_LDAP_PASSWORD_FILE: /run/secrets/lldap_admin_password
+    secrets:
+      - authelia_session_secret
+      - authelia_storage_key
+      - authelia_oidc_hmac_secret
+      - authelia_oidc_private_key
+      - lldap_admin_password
+      - oidc_grafana_client_secret_hash
+      - oidc_alb_portal_client_secret_hash
+      - oidc_alb_admin_client_secret_hash
+    ports:
+      - 127.0.0.1:9091:9091
+    volumes:
+      - authelia-data:/data
+    depends_on:
+      lldap:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:9091/api/health]
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+
+  caddy:
+    image: techo/caddy:2.11.9
+    build:
+      context: ../images/caddy
+    environment:
+      TZ: America/Bogota
+    ports:
+      - 127.0.0.1:8443:8443
+      - 127.0.0.1:8080:8080
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+      - caddy-public:/public
+    networks:
+      default:
+        aliases:
+          - portal.techo.localhost
+          - admin.techo.localhost
+          - auth.techo.localhost
+          - files.techo.localhost
+          - grafana.techo.localhost
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, test -s /public/root.crt && wget -q -O /dev/null http://127.0.0.1:9180/health]
+    mem_limit: 192m
+    restart: unless-stopped
+    logging: *logging
+
+  s3:
+    image: techo/s3:4.56
+    build:
+      context: ../images/s3
+    environment:
+      TZ: America/Bogota
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: techo-files
+      S3_ALLOWED_ORIGINS: https://portal.techo.localhost:8443,https://admin.techo.localhost:8443
+    ports:
+      - 127.0.0.1:9000:9000
+    volumes:
+      - s3-data:/data
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, test -f /tmp/techo-bucket.ready && wget -q -O /dev/null http://127.0.0.1:9000/healthz]
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+
+  queue:
+    image: techo/queue:1.7.1
+    build:
+      context: ../images/queue
+    ports:
+      - 127.0.0.1:9324:9324
+    volumes:
+      - queue-data:/data
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:9324/health]
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    command: [--enable-prometheus, "true"]
+    environment:
+      TZ: America/Bogota
+      MP_MAX_MESSAGES: "500"
+    ports:
+      - 127.0.0.1:1025:1025
+      - 127.0.0.1:8025:8025
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, /mailpit, readyz]
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *logging
+
+secrets:
+  authelia_session_secret:
+    environment: TECHO_SECRET_AUTHELIA_SESSION_SECRET
+  authelia_storage_key:
+    environment: TECHO_SECRET_AUTHELIA_STORAGE_KEY
+  authelia_oidc_hmac_secret:
+    environment: TECHO_SECRET_AUTHELIA_OIDC_HMAC_SECRET
+  authelia_oidc_private_key:
+    environment: TECHO_SECRET_AUTHELIA_OIDC_PRIVATE_KEY
+  lldap_jwt_secret:
+    environment: TECHO_SECRET_LLDAP_JWT_SECRET
+  lldap_key_seed:
+    environment: TECHO_SECRET_LLDAP_KEY_SEED
+  lldap_admin_password:
+    environment: LLDAP_ADMIN_PASSWORD
+  oidc_grafana_client_secret_hash:
+    environment: TECHO_SECRET_OIDC_GRAFANA_CLIENT_SECRET_HASH
+  oidc_alb_portal_client_secret_hash:
+    environment: TECHO_SECRET_OIDC_ALB_PORTAL_CLIENT_SECRET_HASH
+  oidc_alb_admin_client_secret_hash:
+    environment: TECHO_SECRET_OIDC_ALB_ADMIN_CLIENT_SECRET_HASH
+
+volumes:
+  postgres-data:
+  lldap-data:
+  authelia-data:
+  caddy-data:
+  caddy-config:
+  caddy-public:
+  s3-data:
+  queue-data:

@@ -1,0 +1,14 @@
+{
+  "lease.created": ["techo-notification-events"],
+  "invoice.issued": ["techo-notification-events"],
+  "invoice.overdue": ["techo-notification-events"],
+  "payment.registered": ["techo-notification-events"],
+  "receipt.ready": ["techo-notification-events"],
+  "maintenance.created": ["techo-notification-events"],
+  "maintenance.assigned": ["techo-notification-events"],
+  "maintenance.closed": ["techo-notification-events"],
+  "rent.reminder-due": ["techo-notification-events"],
+  "receipt.requested": ["techo-receipt-requests"],
+  "receipt.generated": ["techo-receipt-results"],
+  "receipt.failed": ["techo-receipt-results"]
+}

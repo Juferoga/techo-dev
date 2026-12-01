@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.local/
+__pycache__/
+*.pyc
+.DS_Store
+._*
+Thumbs.db
+*~
+*.swp
+*.swo

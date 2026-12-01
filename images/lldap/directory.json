@@ -1,0 +1,10 @@
+{
+  "emailDomain": "techo.test",
+  "groups": ["admins", "propietarios", "inquilinos", "tecnicos"],
+  "users": [
+    { "id": "admin.demo", "firstName": "Alma", "lastName": "Ficticia", "group": "admins" },
+    { "id": "propietario.demo", "firstName": "Pablo", "lastName": "Inventado", "group": "propietarios" },
+    { "id": "inquilino.demo", "firstName": "Ines", "lastName": "Imaginaria", "group": "inquilinos" },
+    { "id": "tecnico.demo", "firstName": "Tomas", "lastName": "Supuesto", "group": "tecnicos" }
+  ]
+}

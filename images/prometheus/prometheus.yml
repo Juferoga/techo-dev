@@ -1,0 +1,56 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: [prometheus:9090]
+  - job_name: caddy
+    static_configs:
+      - targets: [caddy:9180]
+  - job_name: authelia
+    static_configs:
+      - targets: [authelia:9959]
+  - job_name: s3
+    static_configs:
+      - targets: [s3:9327]
+  - job_name: mailpit
+    static_configs:
+      - targets: [mailpit:8025]
+  - job_name: grafana
+    static_configs:
+      - targets: [grafana:3000]
+  - job_name: loki
+    static_configs:
+      - targets: [loki:3100]
+  - job_name: alloy
+    static_configs:
+      - targets: [alloy:12345]
+  - job_name: contracts
+    static_configs:
+      - targets: [contracts:8201]
+  - job_name: payments
+    static_configs:
+      - targets: [payments:8202]
+  - job_name: maintenance
+    static_configs:
+      - targets: [maintenance:8203]
+  - job_name: portal-api
+    static_configs:
+      - targets: [portal-api:8101]
+  - job_name: admin-api
+    static_configs:
+      - targets: [admin-api:8102]
+  - job_name: bot
+    static_configs:
+      - targets: [bot:8301]
+  - job_name: notifications
+    static_configs:
+      - targets: [notifications:8302]
+  - job_name: receipts
+    static_configs:
+      - targets: [receipts:8402]
+  - job_name: reminders
+    static_configs:
+      - targets: [reminders:8401]

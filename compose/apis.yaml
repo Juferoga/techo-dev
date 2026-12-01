@@ -1,0 +1,83 @@
+x-logging: &logging
+  driver: syslog
+  options:
+    syslog-address: udp://127.0.0.1:1514
+    syslog-format: rfc5424
+    tag: "{{.Name}}"
+    mode: non-blocking
+    max-buffer-size: 4m
+
+x-java-healthcheck: &java-healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 18
+  start_period: 150s
+  start_interval: 3s
+
+x-identity: &identity
+  TZ: America/Bogota
+  APP_ENV: local
+  IDENTITY_PROVIDER: gateway-headers
+  CONTRACTS_URL: http://contracts:8201
+  PAYMENTS_URL: http://payments:8202
+  MAINTENANCE_URL: http://maintenance:8203
+
+services:
+  portal-api:
+    image: techo/portal-api:dev
+    build:
+      context: ../../../services/techo-portal-api
+      additional_contexts:
+        commons: ../../../libs/techo-java-commons
+    profiles: [apis]
+    environment:
+      <<: *identity
+      PORT: "8101"
+      BOT_URL: http://bot:8301
+      API_KEY_BOT: ${API_KEY_BOT}
+    ports:
+      - 127.0.0.1:8101:8101
+    depends_on:
+      contracts:
+        condition: service_healthy
+      payments:
+        condition: service_healthy
+      maintenance:
+        condition: service_healthy
+    healthcheck:
+      <<: *java-healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:8101/health]
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+
+  admin-api:
+    image: techo/admin-api:dev
+    build:
+      context: ../../../services/techo-admin-api
+      additional_contexts:
+        commons: ../../../libs/techo-java-commons
+    profiles: [apis]
+    environment:
+      <<: *identity
+      PORT: "8102"
+      LDAP_GRAPHQL_URL: http://lldap:17170
+      LDAP_ADMIN_USER: admin
+      LDAP_ADMIN_PASSWORD: ${LLDAP_ADMIN_PASSWORD}
+    ports:
+      - 127.0.0.1:8102:8102
+    depends_on:
+      contracts:
+        condition: service_healthy
+      payments:
+        condition: service_healthy
+      maintenance:
+        condition: service_healthy
+      lldap:
+        condition: service_healthy
+    healthcheck:
+      <<: *java-healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:8102/health]
+    mem_limit: 384m
+    restart: unless-stopped
+    logging: *logging

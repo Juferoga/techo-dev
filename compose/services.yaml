@@ -1,0 +1,157 @@
+x-logging: &logging
+  driver: syslog
+  options:
+    syslog-address: udp://127.0.0.1:1514
+    syslog-format: rfc5424
+    tag: "{{.Name}}"
+    mode: non-blocking
+    max-buffer-size: 4m
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 18
+  start_period: 30s
+  start_interval: 2s
+
+x-java-healthcheck: &java-healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 18
+  start_period: 150s
+  start_interval: 3s
+
+x-events: &events
+  TZ: America/Bogota
+  APP_ENV: local
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: techo
+  AWS_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: local
+  AWS_SECRET_ACCESS_KEY: local
+  EVENT_PUBLISHER: sqs-routes
+  SQS_ENDPOINT: http://queue:9324
+  QUEUE_NOTIFICATIONS_URL: http://queue:9324/000000000000/techo-notification-events
+
+x-files: &files
+  S3_ENDPOINT: http://s3:9000
+  S3_PUBLIC_ENDPOINT: https://files.techo.localhost:8443
+  S3_BUCKET: techo-files
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+  S3_SECRET_KEY: ${S3_SECRET_KEY}
+
+services:
+  migrations:
+    image: techo/migrations:dev
+    build:
+      context: ../../../data/techo-db
+    profiles: [services, apis, integrations]
+    environment:
+      TZ: America/Bogota
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: techo
+      DB_OWNER_PASSWORD: ${DB_OWNER_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 512m
+    restart: "no"
+    logging: *logging
+
+  contracts:
+    image: techo/contracts:dev
+    build:
+      context: ../../../services/techo-contracts
+      additional_contexts:
+        commons: ../../../libs/techo-java-commons
+    profiles: [services, apis]
+    environment:
+      <<: [*events, *files]
+      PORT: "8201"
+      DB_SCHEMA: contracts
+      DB_USER: contracts_app
+      DB_PASSWORD: ${CONTRACTS_DB_PASSWORD}
+      EVENT_ROUTES_FILE: /opt/techo/rutas.json
+    ports:
+      - 127.0.0.1:8201:8201
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
+      queue:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+    healthcheck:
+      <<: *java-healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:8201/health]
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+
+  payments:
+    image: techo/payments:dev
+    build:
+      context: ../../../services/techo-payments
+    profiles: [services, apis]
+    environment:
+      <<: [*events, *files]
+      PORT: "8202"
+      DB_SCHEMA: payments
+      DB_USER: payments_app
+      DB_PASSWORD: ${PAYMENTS_DB_PASSWORD}
+      CONTRACTS_URL: http://contracts:8201
+      EVENT_ROUTES_FILE: /app/config/event-routes.json
+      QUEUE_RECEIPT_REQUESTS_URL: http://queue:9324/000000000000/techo-receipt-requests
+      QUEUE_RECEIPT_RESULTS_URL: http://queue:9324/000000000000/techo-receipt-results
+    ports:
+      - 127.0.0.1:8202:8202
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
+      queue:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:8202/health]
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+
+  maintenance:
+    image: techo/maintenance:dev
+    build:
+      context: ../../../services/techo-maintenance
+      additional_contexts:
+        commons: ../../../libs/techo-java-commons
+    profiles: [services, apis]
+    environment:
+      <<: [*events, *files]
+      PORT: "8203"
+      DB_SCHEMA: maintenance
+      DB_USER: maintenance_app
+      DB_PASSWORD: ${MAINTENANCE_DB_PASSWORD}
+      CONTRACTS_URL: http://contracts:8201
+      EVENT_ROUTES_FILE: /app/eventos/rutas.json
+    ports:
+      - 127.0.0.1:8203:8203
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
+      queue:
+        condition: service_healthy
+      s3:
+        condition: service_healthy
+    healthcheck:
+      <<: *java-healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:8203/health]
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging

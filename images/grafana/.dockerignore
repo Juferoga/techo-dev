@@ -1,0 +1,3 @@
+*
+!dashboards/*.json
+!provisioning/**/*.yaml

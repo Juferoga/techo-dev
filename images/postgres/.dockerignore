@@ -1,0 +1,4 @@
+*
+!database.sql
+!initdb/10-techo.sh
+!schema.sql

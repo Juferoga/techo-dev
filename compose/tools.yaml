@@ -1,0 +1,147 @@
+x-logging: &logging
+  driver: syslog
+  options:
+    syslog-address: udp://127.0.0.1:1514
+    syslog-format: rfc5424
+    tag: "{{.Name}}"
+    mode: non-blocking
+    max-buffer-size: 4m
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 18
+  start_period: 30s
+  start_interval: 2s
+
+services:
+  grafana:
+    image: techo/grafana:13.3.2
+    build:
+      context: ../images/grafana
+    profiles: [tools]
+    environment:
+      TZ: America/Bogota
+      GF_SERVER_ROOT_URL: https://grafana.techo.localhost:8443
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SECURITY_SECRET_KEY__FILE: /run/secrets/grafana_secret_key
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_NAME: Authelia
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: grafana
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET__FILE: /run/secrets/oidc_grafana_client_secret
+      GF_AUTH_GENERIC_OAUTH_SCOPES: openid profile email groups
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: https://auth.techo.localhost:8443/api/oidc/authorization
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: https://auth.techo.localhost:8443/api/oidc/token
+      GF_AUTH_GENERIC_OAUTH_API_URL: https://auth.techo.localhost:8443/api/oidc/userinfo
+      GF_AUTH_GENERIC_OAUTH_TLS_CLIENT_CA: /certificates/root.crt
+      GF_AUTH_GENERIC_OAUTH_AUTH_STYLE: InHeader
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
+      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "true"
+      GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH: preferred_username
+      GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH: name
+      GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: email
+      GF_AUTH_GENERIC_OAUTH_GROUPS_ATTRIBUTE_PATH: groups
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: contains(groups[*], 'admins') && 'Admin' || 'Viewer'
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD}
+    secrets:
+      - grafana_admin_password
+      - grafana_secret_key
+      - oidc_grafana_client_secret
+    ports:
+      - 127.0.0.1:3000:3000
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - caddy-public:/certificates:ro
+    depends_on:
+      caddy:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:3000/api/health]
+    mem_limit: 768m
+    restart: unless-stopped
+    logging: *logging
+
+  prometheus:
+    image: techo/prometheus:3.16.0
+    build:
+      context: ../images/prometheus
+    profiles: [tools]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - 127.0.0.1:9090:9090
+    volumes:
+      - prometheus-data:/prometheus
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD-SHELL, wget -q -O /dev/null http://127.0.0.1:9090/-/ready]
+    mem_limit: 384m
+    restart: unless-stopped
+    logging: *logging
+
+  loki:
+    image: techo/loki:3.7.11
+    build:
+      context: ../images/loki
+    profiles: [tools]
+    ports:
+      - 127.0.0.1:3100:3100
+    volumes:
+      - loki-data:/loki
+    healthcheck:
+      <<: *healthcheck
+      test: [CMD, /usr/bin/loki, -health]
+    mem_limit: 512m
+    restart: unless-stopped
+    logging: *logging
+
+  alloy:
+    image: techo/alloy:1.22.0
+    build:
+      context: ../images/alloy
+    profiles: [tools]
+    ports:
+      - 127.0.0.1:12345:12345
+      - 127.0.0.1:1514:1514/udp
+    volumes:
+      - alloy-data:/var/lib/alloy/data
+    depends_on:
+      loki:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/12345 && printf "GET /-/ready HTTP/1.1\r\nHost: alloy\r\nConnection: close\r\n\r\n" >&3 && head -n 1 <&3 | grep -q " 200 "'
+    mem_limit: 384m
+    restart: unless-stopped
+    logging: *logging
+
+secrets:
+  grafana_admin_password:
+    environment: TECHO_SECRET_GRAFANA_ADMIN_PASSWORD
+  grafana_secret_key:
+    environment: TECHO_SECRET_GRAFANA_SECRET_KEY
+  oidc_grafana_client_secret:
+    environment: TECHO_SECRET_OIDC_GRAFANA_CLIENT_SECRET
+
+volumes:
+  grafana-data:
+  prometheus-data:
+  loki-data:
+  alloy-data:
+  caddy-public:

@@ -1,0 +1,51 @@
+logging {
+  level  = "warn"
+  format = "logfmt"
+}
+
+loki.source.syslog "docker" {
+  listener {
+    address       = "0.0.0.0:1514"
+    protocol      = "udp"
+    syslog_format = "rfc5424"
+    labels        = { source = "docker" }
+  }
+
+  relabel_rules = loki.relabel.docker.rules
+  forward_to    = [loki.write.local.receiver]
+}
+
+loki.relabel "docker" {
+  forward_to = []
+
+  rule {
+    source_labels = ["__syslog_message_app_name"]
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__syslog_message_app_name"]
+    regex         = "techo-(.+)-[0-9]+"
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__syslog_message_severity"]
+    regex         = "informational|info"
+    replacement   = "stdout"
+    target_label  = "stream"
+  }
+
+  rule {
+    source_labels = ["__syslog_message_severity"]
+    regex         = "error|err"
+    replacement   = "stderr"
+    target_label  = "stream"
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

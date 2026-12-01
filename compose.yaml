@@ -1,0 +1,9 @@
+name: techo
+
+include:
+  - compose/core.yaml
+  - compose/services.yaml
+  - compose/apis.yaml
+  - compose/apps.yaml
+  - compose/integrations.yaml
+  - compose/tools.yaml
